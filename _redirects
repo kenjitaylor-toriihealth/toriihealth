@@ -31,3 +31,6 @@
 # 内容は後日シリーズの1本として戻す予定なので 302（一時的）。旧ファイルはリポジトリに残しているため "!"（force）
 /education/know-your-numbers-mens-health-questions-worth-asking       /education/know-your-numbers-an-introduction-to-mens-health  302!
 /education/know-your-numbers-mens-health-questions-worth-asking.html  /education/know-your-numbers-an-introduction-to-mens-health  302!
+
+# 2026-12-12: 自動レビューのスクリプト・PR テンプレート（.github/）は公開しない
+/.github/*  /404.html  404!

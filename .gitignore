@@ -1,0 +1,4 @@
+# 手元だけで使うファイル（コミットしない・公開されない）
+pr-notes/
+site-check-report.md
+__pycache__/

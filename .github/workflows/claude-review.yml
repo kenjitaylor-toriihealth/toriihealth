@@ -1,0 +1,148 @@
+name: Claude Auto Review
+
+# プルリクエストを作ったとき・push したときに自動で動き、PR に「1つのコメント」を書く（push のたびに上書き）。
+#   1. .github/scripts/site_check.py … SEO タグ・sitemap・education 一覧・前後リンク・内部リンク・JSON-LD・壊れたタグ・外部リンク切れ
+#      （base ブランチでも同じチェックを実行し、PR で新しく増えた問題だけを本文に出す）
+#   2. Claude … 1 の結果の要点と、スクリプトでは判断できない点（タイトルの検索語、一覧の抜粋、更新漏れ）をレビュー
+#      内容（医療・保険の事実）は基本スキップ。PR 本文の「Newsletter source」にメルマガ本文があるときだけ比べ、
+#      数字・日付・名前・電話番号などの大きな食い違いがあればアラート。
+#   3. .github/scripts/post_review_comment.py … 1 と 2 をまとめて PR にコメント
+# @claude で質問・依頼するときは今までどおり claude.yml が動く。
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: claude-auto-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read        # 読むだけ（Claude はコミット・push できない）
+      pull-requests: write  # レビューのコメントを書く
+    steps:
+      - name: Checkout pull request
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Checkout base branch (to tell new problems from old ones)
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base-checkout
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Site checks (SEO, sitemap, Education list, links)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate \
+            --jq '.[] | [.status, .filename] | @tsv' > "$RUNNER_TEMP/changed-files.tsv"
+          cat "$RUNNER_TEMP/changed-files.tsv"
+          if ! (cd .base-checkout && python3 "$GITHUB_WORKSPACE/.github/scripts/site_check.py" --all \
+                  --json-out "$RUNNER_TEMP/base-issues.json" --out /dev/null); then
+            echo "[]" > "$RUNNER_TEMP/base-issues.json"
+          fi
+          python3 .github/scripts/site_check.py --changed "$RUNNER_TEMP/changed-files.tsv" \
+            --baseline "$RUNNER_TEMP/base-issues.json" --external --out site-check-report.md \
+            || echo "⚠️ The site-check script failed. See the workflow log." > site-check-report.md
+          cat site-check-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove base checkout
+        if: ${{ !cancelled() }}
+        run: rm -rf .base-checkout
+
+      - name: Claude review
+        id: claude
+        continue-on-error: true
+        uses: anthropics/claude-code-action@v1
+        with:
+          # Pro / Max のサブスクリプションのトークン（claude.yml と同じシークレット）
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # このワークフローのトークン（contents: read）で動かす。Claude はコメントも書かず、結果を返すだけ
+          github_token: ${{ github.token }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            You are reviewing a pull request for toriihealth.org, a static website (plain HTML served by
+            Netlify, no build step). Most pull requests add articles converted from the clinic's newsletter
+            ("Beyond the Gate"). The repository's CLAUDE.md (in Japanese) holds the site rules, including
+            "新しい記事を追加するとき" (how to add an article) and the change log. Follow it.
+            The pull request is checked out in the working directory.
+
+            Inputs:
+            - `site-check-report.md` in the working directory: an automated script already checked SEO tags,
+              sitemap.xml, the Education list (education.html), Previous/Next links, internal links and files,
+              JSON-LD, broken HTML tags and external links. Problems that existed before this PR are listed
+              separately at the end; ignore those unless this PR makes them worse.
+            - `gh pr view ${{ github.event.pull_request.number }} --json title,body,files` and
+              `gh pr diff ${{ github.event.pull_request.number }}` for the description and the changes.
+
+            A. Technical review — the main job: SEO, sitemap and links.
+            1. Read the report. Do not copy it: the full report is attached under your review automatically.
+               Name only the items that need action, grouped, each with a one-line fix. If a flagged item is
+               clearly intentional (explained in CLAUDE.md, an HTML comment or the PR description), say so in
+               one line instead of asking for a fix.
+            2. Then check, for new and changed pages only, what the script cannot judge:
+               - Title tag: contains what people would search for. (By design the title tag may differ from
+                 the H1: CLAUDE.md says title = search terms, H1 / og:title = the newsletter headline.)
+               - Meta description and the education.html card excerpt: accurate summary of the article.
+               - sitemap.xml: lastmod updated for /education and for every page this PR changes.
+               - Previous/Next: the new article is linked from the previous newest article, and the chain ends
+                 with "Back to Education".
+               - Internal links in the article body: anchor text matches the destination.
+               - Other pages that should have changed but did not (series overview pages that list the parts,
+                 "More to come" sections, the notice banner in partials/header.html, CLAUDE.md change log).
+               - Wording that will be outdated soon (e.g. "is underway now", a deadline in the next few days):
+                 mention it once as "Worth checking" with the date it goes stale.
+            3. Do not comment on design, writing style or code style.
+
+            B. Content — skip by default.
+            - Do NOT fact-check medical, insurance or other claims, and do not suggest wording changes.
+            - Only when the PR description has a "Newsletter source" section with pasted text (or a link to
+              the newsletter's web version, which you may open with WebFetch — open no other URL), compare the
+              article body with it and raise an alert ONLY for major differences that could mislead readers:
+              a number (money, percentages, doses, visit limits, ages, counts), a date or deadline, a name
+              (drug, plan, hospital, organization, doctor), a phone number, email address or URL, a statement
+              whose meaning is reversed or a warning/condition that was dropped, a whole section missing, or a
+              substantial claim added that is not in the newsletter.
+            - Ignore intentional differences: SEO title/description, added internal links, the newsletter's
+              feedback box / holiday notice / social-media text left out, and anything explained in an HTML
+              comment in the article, the PR description ("Intentional changes") or CLAUDE.md's change log.
+            - No source in the PR description → write exactly one line:
+              "Content: skipped (no newsletter source in the PR description)."
+            - Source compared, nothing major → one line: "Content: compared with the newsletter — no major differences."
+
+            Return structured output:
+            - verdict: "content_alert" if there is a major content difference (this wins); otherwise
+              "needs_fixes" if anything needs action before merging; otherwise "ready".
+            - review_markdown: the review in English, GitHub Markdown, short and scannable (under ~350 words),
+              using `file:line` references and only these headings, leaving out empty ones except Content:
+              "### Must fix before merging", "### Worth checking", "### Content (newsletter comparison)".
+              No praise and no list of what is fine. Write for a non-developer.
+            Do not post comments or reviews yourself; the workflow posts your review.
+          claude_args: |
+            --allowedTools "Read,Glob,Grep,LS,WebFetch,Bash(gh pr view:*),Bash(gh pr diff:*)"
+            --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,WebSearch,Bash(git push:*),Bash(git commit:*),Bash(gh pr comment:*),Bash(gh pr review:*),Bash(gh api:*)"
+            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["ready","needs_fixes","content_alert"]},"review_markdown":{"type":"string"}},"required":["verdict","review_markdown"]}'
+
+      - name: Post or update the review comment
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          CLAUDE_OUTPUT: ${{ steps.claude.outputs.structured_output }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .github/scripts/post_review_comment.py site-check-report.md
