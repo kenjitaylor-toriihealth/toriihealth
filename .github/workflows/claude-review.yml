@@ -6,7 +6,9 @@ name: Claude Auto Review
 #   2. Claude … 1 の結果の要点と、スクリプトでは判断できない点（タイトルの検索語、一覧の抜粋、更新漏れ）をレビュー
 #      内容（医療・保険の事実）は基本スキップ。PR 本文の「Newsletter source」にメルマガ本文があるときだけ比べ、
 #      数字・日付・名前・電話番号などの大きな食い違いがあればアラート。
-#   3. .github/scripts/post_review_comment.py … 1 と 2 をまとめて PR にコメント
+#   3. .github/scripts/post_review_comment.py … 1 と 2 をまとめて PR にコメント。変更・追加されたページの
+#      Deploy Preview（https://deploy-preview-<PR番号>--toriihealth-site.netlify.app）と本番のリンクの表も付ける
+#      （Netlify のサイト名が変わったら、リポジトリの Settings → Variables に NETLIFY_SITE_NAME を設定）
 # @claude で質問・依頼するときは今までどおり claude.yml が動く。
 
 on:
@@ -145,4 +147,6 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           CLAUDE_OUTPUT: ${{ steps.claude.outputs.structured_output }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHANGED_FILES: ${{ runner.temp }}/changed-files.tsv
+          NETLIFY_SITE: ${{ vars.NETLIFY_SITE_NAME || 'toriihealth-site' }}
         run: python3 .github/scripts/post_review_comment.py site-check-report.md
