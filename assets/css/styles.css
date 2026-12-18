@@ -246,19 +246,24 @@
    .th-header__logo img { height: 52px; width: auto; }
 
    /* PC幅が狭いとき: ロゴを少し小さくし、ナビの間隔を詰める */
+   /* 8 flat nav items (2026-12-17, Access & Hours を追加): 項目は折り返さず1行に。
+      960〜1359px で文字と間隔を詰める（Chrome で 960/1024/1120/1200px でも Book now まで 17px 以上の余裕） */
+   .th-header__nav-list a { white-space: nowrap; }
    @media (min-width: 960px) and (max-width: 1119px) {
-     .th-header__logo img { height: 42px; }
-     .th-header__bar { gap: 24px; }
-     .th-header__nav .th-header__nav-list { gap: 22px; }
+     .th-header__logo img { height: 36px; }
+   }
+   @media (min-width: 960px) and (max-width: 1199px) {
+     .th-header__nav .th-header__nav-list { gap: 11px; font-size: 0.8rem; }
+     .th-header__bar { gap: 16px; }
    }
    @media (min-width: 960px) and (max-width: 1023px) {
-     .th-header__logo img { height: 36px; }
-     .th-header__nav .th-header__nav-list { gap: 18px; }
+     .th-header__logo img { height: 30px; }
+     .th-header__nav .th-header__nav-list { gap: 8px; font-size: 0.78rem; }
+     .th-header__bar { gap: 14px; }
    }
-   /* 7 flat nav items (2026-10): tighten text between 960px and 1199px */
-   @media (min-width: 960px) and (max-width: 1199px) {
-     .th-header__nav .th-header__nav-list { gap: 14px; font-size: 0.84rem; }
-     .th-header__bar { gap: 18px; }
+   @media (min-width: 1200px) and (max-width: 1359px) {
+     .th-header__nav .th-header__nav-list { gap: 16px; font-size: 0.85rem; }
+     .th-header__bar { gap: 24px; }
    }
 
    /* スマホ/タブレット: ロゴは画面幅に合わせて伸縮(最大42px高)、Book now は小さめ */
