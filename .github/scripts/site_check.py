@@ -40,6 +40,14 @@ TITLE_MAX = 65          # title without the " — Torii Health" suffix
 DESC_MIN, DESC_MAX = 70, 165
 IGNORED_DIRS = ("Claude outputs", "partials", "node_modules", ".github", ".git")
 EXT_LINK_LIMIT = 80
+# schema.org Product and its subtypes. Google validates every node of these types as a
+# "Product snippets" item, and one without offers/review/aggregateRating is a critical issue
+# in Search Console (2026-12-29: "Drug" in the `about` of five articles). Use MedicalEntity or Thing.
+PRODUCT_TYPES = {
+    "Product", "Drug", "DietarySupplement", "IndividualProduct", "ProductCollection",
+    "ProductGroup", "ProductModel", "SomeProducts", "Vehicle", "Car", "BusOrCoach",
+    "Motorcycle", "MotorizedBicycle",
+}
 
 # ----------------------------------------------------------------------------
 # Issues
@@ -613,6 +621,16 @@ class Checker:
         elif size and size != (1200, 630) and page.is_article:
             self.r.add(WARN, f, line, f"`og:image` is {size[0]}×{size[1]} (article OG images are 1200×630)")
 
+    def check_product_type(self, f, line, n):
+        t = n.get("@type")
+        hit = [x for x in (t if isinstance(t, list) else [t]) if x in PRODUCT_TYPES]
+        if hit and not any(k in n for k in ("offers", "review", "aggregateRating")):
+            name = n.get("name") or "?"
+            self.r.add(ERROR, f, line,
+                       f"JSON-LD uses `{hit[0]}` for \"{name}\": Google treats it as a product and reports "
+                       "\"Either offers, review, or aggregateRating should be specified\" (Product snippets). "
+                       "Use `MedicalEntity` or `Thing` instead")
+
     def check_jsonld(self, page):
         f, p = page.rel, page.p
         nodes = []
@@ -629,6 +647,7 @@ class Checker:
                     stack.extend(x)
                 elif isinstance(x, dict):
                     nodes.append(x)
+                    self.check_product_type(f, line, x)
                     for v in x.values():
                         if isinstance(v, (list, dict)):
                             stack.append(v)
